@@ -16,32 +16,39 @@ from unittest.mock import MagicMock
 import pytest
 import voluptuous as vol
 
+from custom_components.solis_modbus.client_manager import MIN_INTER_FRAME_MS
 from custom_components.solis_modbus.config_flow import (
     BASE_CONFIG_SCHEMA,
     OPTIONS_SCHEMA,
     SOLIS_MODELS,
     _validate_poll_interval,
+    fast_interval_floor_for,
 )
 from custom_components.solis_modbus.const import (
     CONF_EXTREME_INCLUDE_BATTERY,
     CONF_EXTREME_INCLUDE_SMART_PORT,
     CONF_POLL_PROFILE,
+    CONF_POLL_SENSOR_SETS,
     POLL_INTERVAL_FAST_MIN,
     POLL_INTERVAL_FAST_MIN_EXTREME,
+    POLL_PROFILE_CUSTOM,
     POLL_PROFILE_ESSENTIAL,
     POLL_PROFILE_EXTREME,
     POLL_PROFILE_FULL,
     POLL_PROFILES,
 )
+from custom_components.solis_modbus.data.sensor_sets import DEFAULT_SENSOR_SETS, READING_SETS, SENSOR_SETS
 from custom_components.solis_modbus.helpers import (
     derived_sensor_is_supported,
     extreme_includes_battery,
     extreme_includes_smart_port,
     get_poll_profile,
+    get_sensor_sets,
     group_in_poll_profile,
     is_essential_only,
     registers_declared_by,
 )
+from custom_components.solis_modbus.read_planner import custom_fast_frames, fast_interval_floor
 from custom_components.solis_modbus.sensor_data.hybrid_sensors import hybrid_sensors, hybrid_sensors_derived
 
 # Registers the extreme profile is specified to poll (#457): live PV, live
@@ -94,6 +101,17 @@ class TestGroupSelection:
     def test_full_selects_everything(self):
         assert _selected(POLL_PROFILE_FULL) == {g["register_start"] for g in hybrid_sensors}
 
+    def test_custom_passes_every_group_through(self):
+        # Under Custom the read planner drops what the selected sets leave out before
+        # this filter runs (tests/test_sensor_sets.py covers the planner).
+        assert _selected(POLL_PROFILE_CUSTOM) == {g["register_start"] for g in hybrid_sensors}
+
+    def test_essential_includes_the_meter_block(self):
+        # 33251 carries the per-phase meter and the source registers of the derived
+        # Grid Power Net / Export / Import sensors.
+        assert 33251 in _selected(POLL_PROFILE_ESSENTIAL)
+        assert 33251 not in _selected(POLL_PROFILE_EXTREME)
+
     def test_no_profile_polls_holding_register_groups_except_full(self):
         # 43xxx/44xxx are settings groups; polling them in a reduced profile would
         # defeat the point and re-create the writable entities we deliberately skip.
@@ -113,6 +131,7 @@ class TestProfileResolution:
 
     def test_reads_explicit_profile(self):
         assert get_poll_profile(_entry(data={CONF_POLL_PROFILE: POLL_PROFILE_EXTREME})) == POLL_PROFILE_EXTREME
+        assert get_poll_profile(_entry(options={CONF_POLL_PROFILE: POLL_PROFILE_CUSTOM})) == POLL_PROFILE_CUSTOM
 
     def test_options_override_data(self):
         entry = _entry(data={CONF_POLL_PROFILE: POLL_PROFILE_FULL}, options={CONF_POLL_PROFILE: POLL_PROFILE_EXTREME})
@@ -142,6 +161,21 @@ class TestProfileResolution:
         # The write platforms gate on this: neither reduced profile polls the
         # 43xxx groups, so writable entities would sit permanently unknown.
         assert is_essential_only(_entry(data={CONF_POLL_PROFILE: profile})) is expected
+
+    @pytest.mark.parametrize(
+        ("sets", "expected"),
+        [(None, True), ([], True), (["pv", "grid"], True), (["pv", "settings_battery"], False)],
+    )
+    def test_custom_is_read_only_unless_a_settings_set_is_selected(self, sets, expected):
+        # Writable entities need the 43xxx blocks, which only the settings sets poll.
+        options = {CONF_POLL_PROFILE: POLL_PROFILE_CUSTOM}
+        if sets is not None:
+            options[CONF_POLL_SENSOR_SETS] = sets
+        assert is_essential_only(_entry(options=options)) is expected
+
+    def test_custom_sensor_sets_default_to_the_readings(self):
+        assert get_sensor_sets(_entry(options={CONF_POLL_PROFILE: POLL_PROFILE_CUSTOM})) == READING_SETS
+        assert get_sensor_sets(_entry(data={CONF_POLL_SENSOR_SETS: ["pv"]}, options={CONF_POLL_SENSOR_SETS: ["grid"]})) == {"grid"}
 
     def test_battery_opt_in_defaults_off(self):
         assert extreme_includes_battery(_entry()) is False
@@ -177,6 +211,23 @@ class TestPollIntervalFloor:
         assert base({**common, "poll_interval_fast": POLL_INTERVAL_FAST_MIN_EXTREME})["poll_interval_fast"] == POLL_INTERVAL_FAST_MIN_EXTREME
         with pytest.raises(vol.Invalid):
             base({**common, "poll_interval_fast": 1})
+
+    def test_custom_floor_follows_from_the_selected_sets(self):
+        config = {CONF_POLL_PROFILE: POLL_PROFILE_CUSTOM, "model": "S6-EH1P", CONF_POLL_SENSOR_SETS: ["pv", "grid"]}
+        floor = fast_interval_floor(custom_fast_frames(config), MIN_INTER_FRAME_MS)
+        assert _validate_poll_interval({**config, "poll_interval_fast": floor}) is None
+        assert _validate_poll_interval({**config, "poll_interval_fast": floor - 1}) == "poll_interval_below_floor"
+
+    def test_custom_floor_grows_with_the_number_of_fast_frames(self):
+        base = {CONF_POLL_PROFILE: POLL_PROFILE_CUSTOM, "model": "S6-EH1P"}
+        # PV + meter: four fast blocks (33049, 33126, 33151, 33251) -> 2s, extreme's budget.
+        assert fast_interval_floor_for({**base, CONF_POLL_SENSOR_SETS: ["pv", "grid"]}) == 2
+        assert fast_interval_floor_for({**base, CONF_POLL_SENSOR_SETS: list(SENSOR_SETS)}) >= 5
+
+    def test_custom_floor_never_drops_below_extreme(self):
+        config = {CONF_POLL_PROFILE: POLL_PROFILE_CUSTOM, "model": "S6-EH1P", CONF_POLL_SENSOR_SETS: []}
+        assert _validate_poll_interval({**config, "poll_interval_fast": 2}) is None
+        assert _validate_poll_interval({**config, "poll_interval_fast": 1}) == "poll_interval_below_floor"
 
 
 class TestDerivedSensorFiltering:
@@ -218,6 +269,10 @@ class TestDerivedSensorFiltering:
         with_batt = self._supported(POLL_PROFILE_EXTREME, include_battery=True)
         assert "Battery Power Net" not in without
         assert "Battery Power Net" in with_batt
+
+    def test_essential_keeps_the_grid_power_sensors(self):
+        # Essential polls the meter block (33251) now, so these have their sources.
+        assert {"Grid Power Net", "Grid Export Power", "Grid Import Power"} <= self._supported(POLL_PROFILE_ESSENTIAL)
 
     def test_reduced_profiles_never_keep_more_than_full(self):
         full = self._supported(POLL_PROFILE_FULL)
@@ -323,13 +378,23 @@ class TestSchemaOptions:
             assert CONF_POLL_PROFILE in keys
             assert CONF_EXTREME_INCLUDE_BATTERY in keys
             assert CONF_EXTREME_INCLUDE_SMART_PORT in keys
-        assert set(POLL_PROFILES) == {POLL_PROFILE_FULL, POLL_PROFILE_ESSENTIAL, POLL_PROFILE_EXTREME}
+            assert CONF_POLL_SENSOR_SETS in keys
+        assert set(POLL_PROFILES) == {POLL_PROFILE_FULL, POLL_PROFILE_ESSENTIAL, POLL_PROFILE_EXTREME, POLL_PROFILE_CUSTOM}
 
     def test_profile_values_are_rejected_when_unknown(self):
         schema = vol.Schema(dict(BASE_CONFIG_SCHEMA), extra=vol.ALLOW_EXTRA)
         common = {"connection_type": "tcp", "inverter_serial": "T1", "slave": 1, "model": next(iter(SOLIS_MODELS))}
         with pytest.raises(vol.Invalid):
             schema({**common, CONF_POLL_PROFILE: "turbo"})
+
+    def test_sensor_sets_field_defaults_to_the_readings_and_rejects_unknown_values(self):
+        schema = vol.Schema(dict(BASE_CONFIG_SCHEMA), extra=vol.ALLOW_EXTRA)
+        common = {"connection_type": "tcp", "inverter_serial": "T1", "slave": 1, "model": next(iter(SOLIS_MODELS))}
+        assert schema({**common})[CONF_POLL_SENSOR_SETS] == list(DEFAULT_SENSOR_SETS)
+        assert schema({**common, CONF_POLL_SENSOR_SETS: ["pv", "settings_tou"]})[CONF_POLL_SENSOR_SETS] == ["pv", "settings_tou"]
+        assert schema({**common, CONF_POLL_SENSOR_SETS: []})[CONF_POLL_SENSOR_SETS] == []
+        with pytest.raises(vol.Invalid):
+            schema({**common, CONF_POLL_SENSOR_SETS: ["turbo"]})
 
 
 def test_migration_strips_a_stale_boolean_from_an_already_migrated_entry():

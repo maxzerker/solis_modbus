@@ -779,6 +779,15 @@ class ModbusController:
         return self._sensor_groups
 
     @property
+    def polled_registers(self) -> frozenset[int]:
+        """Every register the current sensor groups read.
+
+        The Custom poll profile gates its switch/select/time controls on this: they
+        read the cache these reads fill.
+        """
+        return frozenset(reg for group in self._sensor_groups for sensor in group.sensors for reg in sensor.registrars)
+
+    @property
     def derived_sensors(self):
         """Returns the list of derived sensors."""
         return self._derived_sensors

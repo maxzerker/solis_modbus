@@ -62,13 +62,18 @@ TOU_VERSION_V2 = 0xAA55
 #             Small enough that a 2s fast interval is realistic: each group is
 #             one Modbus frame and the Solis spec requires >300ms between frames,
 #             so a full ~11-group pass can never be that fast.
+# CUSTOM    — the user picks functional sensor sets (data/sensor_sets.py); the
+#             read planner (read_planner.py) turns them into one request per
+#             block that holds a wanted register, trimmed to the wanted range.
 POLL_PROFILE_FULL = "full"
 POLL_PROFILE_ESSENTIAL = "essential"
 POLL_PROFILE_EXTREME = "extreme"
+POLL_PROFILE_CUSTOM = "custom"
 
 CONF_POLL_PROFILE = "poll_profile"
 CONF_EXTREME_INCLUDE_BATTERY = "extreme_include_battery"
 CONF_EXTREME_INCLUDE_SMART_PORT = "extreme_include_smart_port"
+CONF_POLL_SENSOR_SETS = "poll_sensor_sets"
 
 # Keep polling the parallel-inverter readings (33243-33246) without the parallel
 # option. Those registers were polled for every install before #562, and parallel
@@ -103,9 +108,15 @@ POLL_PROFILES = {
     POLL_PROFILE_FULL: "Full (all sensors)",
     POLL_PROFILE_ESSENTIAL: "Essential only (reduce datalogger load)",
     POLL_PROFILE_EXTREME: "Extreme (meter/CT + PV live only, for control loops)",
+    POLL_PROFILE_CUSTOM: "Custom (choose sensor sets)",
 }
 
 # Minimum fast-poll interval. The default floor protects the bus for everyone;
 # extreme mode polls few enough frames that a tighter loop is safe.
 POLL_INTERVAL_FAST_MIN = 10
 POLL_INTERVAL_FAST_MIN_EXTREME = 2
+
+# Custom profile: the fast floor is fast_frames x frame spacing x this, so each
+# cycle leaves room for the transactions themselves between the mandatory frame
+# gaps. 1.5 keeps extreme's budget (4 live frames -> 2s) as the calibration point.
+FAST_FLOOR_SAFETY = 1.5

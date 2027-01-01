@@ -37,12 +37,14 @@ from .const import (
     DOMAIN,
     MODBUS_ACKNOWLEDGE,
     MODBUS_ILLEGAL_DATA_ADDRESS,
+    POLL_PROFILE_CUSTOM,
     POLL_PROFILE_ESSENTIAL,
     POLL_PROFILE_EXTREME,
     POLL_PROFILE_FULL,
     VALUES,
 )
 from .data.enums import InverterFeature
+from .data.sensor_sets import IDENTITY_SET, entity_set
 from .data.solis_config import SOLIS_INVERTERS, InverterConfig, InverterType, inverter_options_from_config
 from .data_retrieval import DataRetrieval
 from .helpers import (
@@ -55,6 +57,7 @@ from .helpers import (
     extreme_includes_smart_port,
     get_controller,
     get_poll_profile,
+    get_sensor_sets,
     group_in_poll_profile,
     is_clock_sync_sensor,
     iter_controllers,
@@ -65,6 +68,7 @@ from .helpers import (
     unique_id_generator,
 )
 from .modbus_controller import ModbusController
+from .read_planner import custom_is_wanted, plan_read_groups
 from .sensors.solis_base_sensor import SolisBaseSensor, SolisSensorGroup
 
 _LOGGER = logging.getLogger(__name__)
@@ -745,6 +749,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             )
             poll_profile = POLL_PROFILE_ESSENTIAL
 
+        if poll_profile == POLL_PROFILE_CUSTOM:
+            # The selected sets decide what is wanted; the planner turns that into
+            # one trimmed request per block holding something wanted. Registers in
+            # such a block that the sets leave out stay in the frame as reserves:
+            # read anyway, never created.
+            selected_sets = get_sensor_sets(entry)
+            sensors = plan_read_groups(sensors, custom_is_wanted(sensors, sensors_derived, selected_sets, known_registers))
+
         skipped_by_profile = 0
         selected_groups = []
         for group in sensors:
@@ -773,12 +785,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                 skipped_by_profile,
                 len(controller._sensor_groups),
             )
+        if poll_profile == POLL_PROFILE_CUSTOM:
+            _LOGGER.info(
+                "Custom poll profile: sensor sets %s; %d read request(s) planned",
+                ", ".join(sorted(selected_sets)),
+                len(controller._sensor_groups),
+            )
 
         # Derived sensors are computed from registers other groups poll, so a
         # reduced profile has to filter them too — otherwise e.g. Power Factor
         # (33079-33082) survives into extreme mode and never receives a value.
         polled_registers = registers_declared_by(selected_groups)
         supported_derived = [entity for entity in sensors_derived if derived_sensor_is_supported(entity, polled_registers, known_registers)]
+        if poll_profile == POLL_PROFILE_CUSTOM:
+            supported_derived = [entity for entity in supported_derived if entity_set(entity) in selected_sets or entity_set(entity) == IDENTITY_SET]
 
         if poll_profile != POLL_PROFILE_FULL and len(supported_derived) != len(sensors_derived):
             _LOGGER.info(

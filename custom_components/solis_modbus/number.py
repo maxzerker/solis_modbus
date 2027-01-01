@@ -3,7 +3,7 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 
 from custom_components.solis_modbus import ModbusController
-from custom_components.solis_modbus.helpers import get_controller_from_entry, is_essential_only
+from custom_components.solis_modbus.helpers import get_controller_from_entry, get_poll_profile, is_essential_only
 from custom_components.solis_modbus.sensors.solis_number_sensor import SolisNumberEntity
 
 _LOGGER = logging.getLogger(__name__)
@@ -18,7 +18,7 @@ async def async_setup_entry(hass, config_entry: ConfigEntry, async_add_devices):
 
     if is_essential_only(config_entry):
         # Read-only mode (#149): setting registers aren't polled — skip number entities.
-        _LOGGER.info("Essential-only mode: number entities suppressed (read-only)")
+        _LOGGER.info("Poll profile '%s': number entities suppressed (read-only)", get_poll_profile(config_entry))
         return
 
     sensors: list[SolisNumberEntity] = []

@@ -3,8 +3,13 @@ import logging
 from homeassistant.config_entries import ConfigEntry
 
 from custom_components.solis_modbus import ModbusController
-from custom_components.solis_modbus.const import ENTITIES
-from custom_components.solis_modbus.helpers import get_controller_from_entry, is_essential_only
+from custom_components.solis_modbus.const import ENTITIES, POLL_PROFILE_CUSTOM
+from custom_components.solis_modbus.helpers import (
+    get_controller_from_entry,
+    get_poll_profile,
+    is_essential_only,
+    writable_definition_is_polled,
+)
 from custom_components.solis_modbus.sensor_data.switch_sensors import get_switch_sensors
 from custom_components.solis_modbus.sensors.solis_binary_sensor import SolisBinaryEntity
 
@@ -24,7 +29,11 @@ async def async_setup_entry(hass, config_entry: ConfigEntry, async_add_devices):
         # Read-only mode (#149): the 43xxx holding groups aren't polled, so control
         # switches would be dead weight. Keep only the virtual enable switch (90005).
         switch_sensors = [s for s in switch_sensors if s.get("register") == 90005]
-        _LOGGER.info("Essential-only mode: control switches suppressed (read-only)")
+        _LOGGER.info("Poll profile '%s': control switches suppressed (read-only)", get_poll_profile(config_entry))
+    elif get_poll_profile(config_entry) == POLL_PROFILE_CUSTOM:
+        # Switches read the cache the 43xxx blocks fill: keep those whose registers
+        # the chosen sensor sets poll.
+        switch_sensors = [s for s in switch_sensors if writable_definition_is_polled(s, modbus_controller)]
 
     switch_entities: list[SolisBinaryEntity] = []
 

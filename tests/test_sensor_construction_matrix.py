@@ -23,14 +23,16 @@ from custom_components.solis_modbus.const import (
     POLL_PROFILE_FULL,
 )
 from custom_components.solis_modbus.data.enums import InverterType
+from custom_components.solis_modbus.data.sensor_sets import DEFAULT_SENSOR_SETS
 from custom_components.solis_modbus.data.solis_config import (
     SOLIS_INVERTERS,
     InverterConfig,
     InverterOptions,
 )
 from custom_components.solis_modbus.helpers import group_in_poll_profile
-from custom_components.solis_modbus.sensor_data.hybrid_sensors import hybrid_sensors
-from custom_components.solis_modbus.sensor_data.string_sensors import string_sensors
+from custom_components.solis_modbus.read_planner import custom_is_wanted, declared_registers, plan_read_groups
+from custom_components.solis_modbus.sensor_data.hybrid_sensors import hybrid_sensors, hybrid_sensors_derived
+from custom_components.solis_modbus.sensor_data.string_sensors import string_sensors, string_sensors_derived
 from custom_components.solis_modbus.sensors.solis_base_sensor import SolisSensorGroup
 
 # The options a user can actually toggle, which is what decides the feature set.
@@ -160,3 +162,16 @@ def test_every_poll_profile_builds_a_non_empty_group_set(profile, include_batter
         except Exception as error:  # noqa: BLE001
             name = group.get("name", group.get("register_start", "?"))
             pytest.fail(f"{profile} / {name} (hv={hv_battery}): {error!r}")
+
+
+@pytest.mark.parametrize("map_name", ["hybrid", "string"])
+@pytest.mark.parametrize("hv_battery", [True, False], ids=["hv", "lv"])
+def test_custom_profile_builds_a_non_empty_group_set(map_name, hv_battery):
+    """The fourth profile goes through the read planner: its trimmed output must build too."""
+    blocks, derived = (hybrid_sensors, hybrid_sensors_derived) if map_name == "hybrid" else (string_sensors, string_sensors_derived)
+    selected = plan_read_groups(blocks, custom_is_wanted(blocks, derived, DEFAULT_SENSOR_SETS, declared_registers(blocks)))
+
+    assert selected, "the custom profile with the default sensor sets selected no groups"
+
+    for group in selected:
+        _build(_controller(hv_battery=hv_battery), group)

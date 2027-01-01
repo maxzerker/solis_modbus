@@ -8,14 +8,16 @@ from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from custom_components.solis_modbus import ModbusController
-from custom_components.solis_modbus.const import CONTROLLER, REGISTER, SLAVE, VALUE
+from custom_components.solis_modbus.const import CONTROLLER, POLL_PROFILE_CUSTOM, REGISTER, SLAVE, VALUE
 from custom_components.solis_modbus.helpers import (
     cache_get,
     get_controller_from_entry,
+    get_poll_profile,
     is_correct_controller,
     is_essential_only,
     register_update_signal,
     unique_id_generator,
+    writable_definition_is_polled,
 )
 from custom_components.solis_modbus.sensor_data.time_sensors import get_time_sensors
 
@@ -31,7 +33,7 @@ async def async_setup_entry(hass, config_entry: ConfigEntry, async_add_devices):
 
     if is_essential_only(config_entry):
         # Read-only mode (#149): charge/discharge slot registers aren't polled — skip.
-        _LOGGER.info("Essential-only mode: time entities suppressed (read-only)")
+        _LOGGER.info("Poll profile '%s': time entities suppressed (read-only)", get_poll_profile(config_entry))
         return
 
     inverter_config = modbus_controller.inverter_config
@@ -39,6 +41,10 @@ async def async_setup_entry(hass, config_entry: ConfigEntry, async_add_devices):
     time_entities: list[SolisTimeEntity] = []
 
     time_definitions = get_time_sensors(inverter_config)
+    if get_poll_profile(config_entry) == POLL_PROFILE_CUSTOM:
+        # A time reads its register and the next one (hour, minute) from the cache
+        # the 43xxx blocks fill: keep those whose registers the chosen sets poll.
+        time_definitions = [d for d in time_definitions if writable_definition_is_polled(d, modbus_controller, d["register"] + 1)]
 
     for entity_definition in time_definitions:
         time_entities.append(SolisTimeEntity(hass, modbus_controller, entity_definition))

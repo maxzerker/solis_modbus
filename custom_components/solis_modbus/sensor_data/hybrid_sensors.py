@@ -1629,6 +1629,9 @@ hybrid_sensors = [
     },
     {
         "register_start": 33251,
+        # The full meter block, and the source of the derived Grid Power Net / Export
+        # / Import sensors: without it Essential had no grid power at all.
+        "essential": True,
         "poll_speed": PollSpeed.FAST,
         "entities": [
             {

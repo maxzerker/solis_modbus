@@ -244,6 +244,86 @@ async def test_setup_entry_logs_skipped_feature_groups_at_debug(hass: HomeAssist
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("sets", "expect_controls"),
+    [(["pv", "grid"], False), (["pv", "grid", "settings_battery"], True)],
+    ids=["readings-only", "with-battery-settings"],
+)
+async def test_setup_entry_custom_profile_plans_reads_and_gates_controls(hass: HomeAssistant, sets, expect_controls):
+    """Custom profile: the read planner trims blocks to the selected sets, and a control appears only with its settings set."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="SN123456",
+        data={
+            "host": "1.2.3.4",
+            "port": 502,
+            "slave": 1,
+            "inverter_serial": "SN123456",
+            "model": "S6-EH1P",
+            "has_generator": False,
+            "has_smart_port": False,
+            "has_hv_battery": False,
+            "has_v2": True,
+            "poll_interval_fast": 10,
+            "poll_interval_normal": 15,
+            "poll_interval_slow": 30,
+        },
+        options={"poll_profile": "custom", "poll_sensor_sets": sets},
+        title="Solis Inverter",
+    )
+    config_entry.add_to_hass(hass)
+
+    with (
+        patch("custom_components.solis_modbus.modbus_controller.ModbusController.connect", return_value=True),
+        patch("custom_components.solis_modbus.modbus_controller.ModbusController.connected", return_value=True),
+        patch("custom_components.solis_modbus.modbus_controller.ModbusController.async_read_input_register", return_value=[1, 2, 3]),
+        patch("custom_components.solis_modbus.modbus_controller.ModbusController.process_write_queue"),
+        patch("custom_components.solis_modbus.modbus_controller.ModbusController.async_read_holding_register", return_value=[1, 2, 3]),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+        runtime = config_entry.runtime_data
+        controller = runtime.controller
+
+        # One request per block holding something wanted, trimmed to the wanted range.
+        # (The ONCE identity groups may already have been polled away, so check the clock.)
+        requests = {group.start_register: group.registrar_count for group in controller.sensor_groups}
+        assert 33022 in requests
+        assert requests[33151] == 2  # the 26-register battery block, trimmed to its grid entity
+        assert 33132 not in requests
+        assert (43007 in requests) is expect_controls
+        assert (33289 in requests) is expect_controls  # TOU version, only with a settings set
+
+        sensor_names = {entity.base_sensor.name for entity in runtime.entities["sensor"]}
+        assert {"Total PV Power", "Meter Total Active Power", "Total Energy Imported From Grid"} <= sensor_names
+        assert not sensor_names & {"Battery SOC", "Total Energy Consumption", "A Phase Voltage"}
+        # Registers inside a polled range that nobody picked are read, never created.
+        assert 33177 in controller.polled_registers
+        assert "reserve" in {sensor.name for group in controller.sensor_groups for sensor in group.sensors}
+
+        derived = {sensor.name for sensor in controller._derived_sensors}
+        assert {"Grid Power Net", "PV Power 1", "Last Modbus Success"} <= derived
+        assert "Battery Power Net" not in derived
+
+        numbers = {entity.name for entity in runtime.entities.get("number", [])}
+        selects = {entity.name for entity in runtime.entities.get("select", [])}
+        switches = {entity._register for entity in runtime.entities["switch"]}
+        times = {entity._register for entity in runtime.entities.get("time", [])}
+        assert 90005 in switches  # the virtual enable switch always exists
+        if expect_controls:
+            assert "Max Charge SOC" in numbers
+            assert "Storage Mode" in selects
+            assert 43110 in switches
+            assert times == set()  # the time-of-use set was not selected
+        else:
+            assert not numbers and not selects and not times
+            assert 43110 not in switches
+
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("options_flow_reloads", [True, False])
 async def test_update_listener_only_without_options_flow_reload(hass: HomeAssistant, options_flow_reloads):
     """#565: with OptionsFlowWithReload (HA 2025.8+) no update listener may be

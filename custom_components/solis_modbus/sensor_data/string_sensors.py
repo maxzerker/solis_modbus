@@ -87,6 +87,7 @@ def _string_group() -> dict:
         "register_start": 3286,
         "feature_requirement": [InverterFeature.MULTI_MPPT],
         "poll_speed": PollSpeed.NORMAL,
+        "set": "pv",  # Custom poll profile (data/sensor_sets.py): generated, so the override tables can't list it
         "entities": entities,
     }
 
@@ -126,6 +127,7 @@ def _extended_mppt_group() -> dict:
         "register_start": MPPT_VOLTAGE_WIRE_BASE + FIRST_EXTENDED_MPPT,
         "feature_requirement": [InverterFeature.MULTI_MPPT],
         "poll_speed": PollSpeed.NORMAL,
+        "set": "pv",  # Custom poll profile (data/sensor_sets.py): generated, so the override tables can't list it
         "entities": voltages + gap + currents,
     }
 

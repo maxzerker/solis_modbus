@@ -28,6 +28,7 @@
           "poll_profile": "Poll profile (how much of the register map is polled)",
           "extreme_include_battery": "Extreme: also poll battery/load group (SOC, load, battery power)",
           "extreme_include_smart_port": "Extreme: also poll Smart Port AC power (phase A/B/C, Smart Port models only)",
+          "poll_sensor_sets": "Sensor sets to poll (Custom profile: only these are read; controls outside them are not created)",
           "suppress_night_offline_issue": "Suppress 'datalogger unreachable' repair issue while the sun is below the horizon",
           "clock_sync": "Automatically correct inverter clock drift (writes the inverter clock; turn off for read-only monitoring)",
           "skip_conn_check": "Skip initial connection check (allow offline setup)",
@@ -44,6 +45,23 @@
           "has_dual_meter": "Second smart meter installed (Grid + PV inverter dual-meter setup)",
           "has_epm": "EPM / export power manager installed (36xxx meter registers)",
           "has_battery2": "Second battery installed (BAT2 with its own BMS)"
+        },
+        "data_option_labels": {
+          "poll_sensor_sets": {
+            "pv": "PV / DC",
+            "grid": "Grid & meter",
+            "ac": "Inverter AC output",
+            "battery": "Battery & BMS",
+            "load": "Load & energy totals",
+            "status": "Status, faults & diagnostics",
+            "smart_port": "Smart Port",
+            "generator": "Generator",
+            "settings_battery": "Settings: battery & storage mode",
+            "settings_tou": "Settings: time-of-use & charge slots",
+            "settings_grid": "Settings: grid, export limit & output power",
+            "settings_control": "Settings: remote control, dispatch & functions",
+            "settings_generator": "Settings: generator"
+          }
         }
       },
       "reconfigure": {
@@ -65,6 +83,7 @@
           "poll_profile": "Poll profile (how much of the register map is polled)",
           "extreme_include_battery": "Extreme: also poll battery/load group (SOC, load, battery power)",
           "extreme_include_smart_port": "Extreme: also poll Smart Port AC power (phase A/B/C, Smart Port models only)",
+          "poll_sensor_sets": "Sensor sets to poll (Custom profile: only these are read; controls outside them are not created)",
           "suppress_night_offline_issue": "Suppress 'datalogger unreachable' repair issue while the sun is below the horizon",
           "clock_sync": "Automatically correct inverter clock drift (writes the inverter clock; turn off for read-only monitoring)",
           "skip_conn_check": "Skip initial connection check (allow offline setup)",
@@ -81,6 +100,23 @@
           "has_dual_meter": "Second smart meter installed (Grid + PV inverter dual-meter setup)",
           "has_epm": "EPM / export power manager installed (36xxx meter registers)",
           "has_battery2": "Second battery installed (BAT2 with its own BMS)"
+        },
+        "data_option_labels": {
+          "poll_sensor_sets": {
+            "pv": "PV / DC",
+            "grid": "Grid & meter",
+            "ac": "Inverter AC output",
+            "battery": "Battery & BMS",
+            "load": "Load & energy totals",
+            "status": "Status, faults & diagnostics",
+            "smart_port": "Smart Port",
+            "generator": "Generator",
+            "settings_battery": "Settings: battery & storage mode",
+            "settings_tou": "Settings: time-of-use & charge slots",
+            "settings_grid": "Settings: grid, export limit & output power",
+            "settings_control": "Settings: remote control, dispatch & functions",
+            "settings_generator": "Settings: generator"
+          }
         }
       }
     },
@@ -92,7 +128,7 @@
       "model_required": "Please select an inverter model.",
       "tcp_port_closed": "Could not open a Modbus connection on that address and port. If the address is right, the datalogger may be out of connections: stop any other Modbus clients, reboot it and try again. Otherwise check that Modbus TCP is enabled on the datalogger. Recent Solis logger firmware is known to close local port 502; an RS485-to-TCP bridge is a workaround.",
       "serial_port_unsupported": "This serial port can't be used. Use a device path (e.g. /dev/ttyUSB0), a socket:// or rfc2217:// gateway, an ESPHome serial proxy such as Home Assistant Connect AUX-2 (Home Assistant 2026.5 or newer), or the TCP connection type.",
-      "poll_interval_below_floor": "Fast poll interval is below the minimum for the selected poll profile. Only the extreme profile allows intervals below 10s (minimum 2s)."
+      "poll_interval_below_floor": "Fast poll interval is below the minimum for the selected poll profile: 10s for full and essential, 2s for extreme. For custom it follows from the selected sensor sets (4 fast frames allow 2s, 6 allow 3s, 11 allow 6s); the settings dialog shows the current minimum."
     },
     "abort": {
       "already_configured": "This device is already configured.",
@@ -103,7 +139,7 @@
     "step": {
       "init": {
         "title": "Modify Solis Modbus Settings",
-        "description": "Change the settings for your Solis inverter. (restart required)",
+        "description": "Change the settings for your Solis inverter. (restart required){custom_hint}",
         "data": {
           "poll_interval_fast": "Fast Poll Interval (seconds)",
           "poll_interval_normal": "Normal Poll Interval (seconds)",
@@ -111,6 +147,7 @@
           "poll_profile": "Poll profile (how much of the register map is polled)",
           "extreme_include_battery": "Extreme: also poll battery/load group (SOC, load, battery power)",
           "extreme_include_smart_port": "Extreme: also poll Smart Port AC power (phase A/B/C, Smart Port models only)",
+          "poll_sensor_sets": "Sensor sets to poll (Custom profile: only these are read; controls outside them are not created)",
           "suppress_night_offline_issue": "Suppress 'datalogger unreachable' repair issue while the sun is below the horizon",
           "clock_sync": "Automatically correct inverter clock drift (writes the inverter clock; turn off for read-only monitoring)",
           "model": "Inverter Model",
@@ -131,11 +168,31 @@
           "has_dual_meter": "Second smart meter installed (Grid + PV inverter dual-meter setup)",
           "has_epm": "EPM / export power manager installed (36xxx meter registers)",
           "has_battery2": "Second battery installed (BAT2 with its own BMS)"
+        },
+        "data_description": {
+          "poll_sensor_sets": "Each set polls every register block its sensors live in, one Modbus frame per block; the fast interval's minimum follows from how many fast frames that is (4 frames = 2s, 6 = 3s, 11 = 6s). Settings sets add the matching number, switch, select and time controls. Device identity is always polled."
+        },
+        "data_option_labels": {
+          "poll_sensor_sets": {
+            "pv": "PV / DC",
+            "grid": "Grid & meter",
+            "ac": "Inverter AC output",
+            "battery": "Battery & BMS",
+            "load": "Load & energy totals",
+            "status": "Status, faults & diagnostics",
+            "smart_port": "Smart Port",
+            "generator": "Generator",
+            "settings_battery": "Settings: battery & storage mode",
+            "settings_tou": "Settings: time-of-use & charge slots",
+            "settings_grid": "Settings: grid, export limit & output power",
+            "settings_control": "Settings: remote control, dispatch & functions",
+            "settings_generator": "Settings: generator"
+          }
         }
       }
     },
     "error": {
-      "poll_interval_below_floor": "Fast poll interval is below the minimum for the selected poll profile. Only the extreme profile allows intervals below 10s (minimum 2s).",
+      "poll_interval_below_floor": "Fast poll interval is below the minimum for the selected poll profile: 10s for full and essential, 2s for extreme. For custom it follows from the selected sensor sets (4 fast frames allow 2s, 6 allow 3s, 11 allow 6s); the dialog shows the current minimum.",
       "mppt_count_above_model_max": "That many MPPTs is more than this inverter model can report. Most models report up to 4; multi-MPPT string inverters up to 15."
     }
   },

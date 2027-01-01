@@ -4,8 +4,9 @@ import re
 
 import voluptuous as vol
 from homeassistant import config_entries
+from homeassistant.helpers import config_validation as cv
 
-from .client_manager import create_serial_client, create_tcp_client
+from .client_manager import MIN_INTER_FRAME_MS, create_serial_client, create_tcp_client
 from .compat import OptionsFlowBase
 from .const import (
     CONF_BAUDRATE,
@@ -19,6 +20,7 @@ from .const import (
     CONF_PARALLEL_READINGS,
     CONF_PARITY,
     CONF_POLL_PROFILE,
+    CONF_POLL_SENSOR_SETS,
     CONF_SERIAL_PORT,
     CONF_SKIP_CONN_CHECK,
     CONF_STOPBITS,
@@ -34,11 +36,13 @@ from .const import (
     DOMAIN,
     POLL_INTERVAL_FAST_MIN,
     POLL_INTERVAL_FAST_MIN_EXTREME,
+    POLL_PROFILE_CUSTOM,
     POLL_PROFILE_EXTREME,
     POLL_PROFILE_FULL,
     POLL_PROFILES,
 )
 from .data.enums import InverterFeature
+from .data.sensor_sets import DEFAULT_SENSOR_SETS, SENSOR_SETS
 from .data.solis_config import (
     CONNECTION_METHOD,
     MAX_MPPT_COUNT,
@@ -48,6 +52,7 @@ from .data.solis_config import (
     mppt_count_from_registers,
     zonneplan_scaling_for_firmware,
 )
+from .read_planner import custom_fast_frames, fast_interval_floor
 from .serial_proxy import SerialProxyClient, is_serial_proxy
 
 _LOGGER = logging.getLogger(__name__)
@@ -101,6 +106,7 @@ BASE_CONFIG_SCHEMA = {
     vol.Required(CONF_POLL_PROFILE, default=POLL_PROFILE_FULL): vol.In(POLL_PROFILES),
     vol.Required(CONF_EXTREME_INCLUDE_BATTERY, default=False): bool,
     vol.Required(CONF_EXTREME_INCLUDE_SMART_PORT, default=False): bool,
+    vol.Required(CONF_POLL_SENSOR_SETS, default=list(DEFAULT_SENSOR_SETS)): cv.multi_select(SENSOR_SETS),
     vol.Required(CONF_SUPPRESS_NIGHT_OFFLINE_ISSUE, default=False): bool,
     vol.Required(CONF_CLOCK_SYNC, default=True): bool,
     vol.Required("model", default=list(SOLIS_MODELS.keys())[0]): vol.In(SOLIS_MODELS),
@@ -155,6 +161,7 @@ OPTIONS_SCHEMA = vol.Schema(
         vol.Required(CONF_POLL_PROFILE, default=POLL_PROFILE_FULL): vol.In(POLL_PROFILES),
         vol.Required(CONF_EXTREME_INCLUDE_BATTERY, default=False): bool,
         vol.Required(CONF_EXTREME_INCLUDE_SMART_PORT, default=False): bool,
+        vol.Required(CONF_POLL_SENSOR_SETS, default=list(DEFAULT_SENSOR_SETS)): cv.multi_select(SENSOR_SETS),
         vol.Required(CONF_SUPPRESS_NIGHT_OFFLINE_ISSUE, default=False): bool,
         vol.Required(CONF_CLOCK_SYNC, default=True): bool,
         vol.Required("model"): vol.In(SOLIS_MODELS),
@@ -179,6 +186,15 @@ OPTIONS_SCHEMA = vol.Schema(
 )
 
 
+def fast_interval_floor_for(config: dict) -> int:
+    """The fast-poll floor (seconds) that applies to the poll profile this config selects."""
+    profile = config.get(CONF_POLL_PROFILE, POLL_PROFILE_FULL)
+    if profile == POLL_PROFILE_CUSTOM:
+        # Follows from the sensor sets: one fast frame per block they touch.
+        return fast_interval_floor(custom_fast_frames(config), MIN_INTER_FRAME_MS)
+    return POLL_INTERVAL_FAST_MIN_EXTREME if profile == POLL_PROFILE_EXTREME else POLL_INTERVAL_FAST_MIN
+
+
 def _validate_poll_interval(config: dict) -> str | None:
     """Enforce the fast-poll floor that applies to the chosen profile.
 
@@ -186,10 +202,8 @@ def _validate_poll_interval(config: dict) -> str | None:
     the same form and voluptuous can't vary a field's range by another field's
     value. Returns an error key, or None when the interval is acceptable.
     """
-    profile = config.get(CONF_POLL_PROFILE, POLL_PROFILE_FULL)
-    floor = POLL_INTERVAL_FAST_MIN_EXTREME if profile == POLL_PROFILE_EXTREME else POLL_INTERVAL_FAST_MIN
     interval = config.get("poll_interval_fast")
-    if interval is not None and int(interval) < floor:
+    if interval is not None and int(interval) < fast_interval_floor_for(config):
         return "poll_interval_below_floor"
     return None
 
@@ -594,10 +608,21 @@ class ModbusOptionsFlowHandler(OptionsFlowBase):
         effective = _effective_mppt_count(current, current.get("model"))
         if effective is not None:
             current[CONF_MPPT_COUNT] = effective
+
+        # The Custom profile's fast-poll floor follows from how many fast frames the
+        # selected sensor sets need, so show the current numbers next to the field.
+        custom_hint = ""
+        if current.get(CONF_POLL_PROFILE) == POLL_PROFILE_CUSTOM:
+            fast_frames = custom_fast_frames(current)
+            custom_hint = (
+                f"\n\nThe selected sensor sets need {fast_frames} fast frame(s) per cycle, "
+                f"so the fast poll interval cannot go below {fast_interval_floor(fast_frames, MIN_INTER_FRAME_MS)} s."
+            )
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(OPTIONS_SCHEMA, current),
             errors=errors,
+            description_placeholders={"custom_hint": custom_hint},
         )
 
     def _settle_mppt_count(self, merged: dict, user_input: dict) -> str | None:

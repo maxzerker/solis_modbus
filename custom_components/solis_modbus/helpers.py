@@ -17,6 +17,7 @@ from custom_components.solis_modbus.const import (
     CONTROLLER,
     DRIFT_COUNTER,
     POLL_ID,
+    POLL_PROFILE_CUSTOM,
     POLL_PROFILE_ESSENTIAL,
     POLL_PROFILE_EXTREME,
     POLL_PROFILE_FULL,
@@ -28,6 +29,7 @@ from custom_components.solis_modbus.const import (
     VALUE,
     VALUES,
 )
+from custom_components.solis_modbus.data.sensor_sets import SETTINGS_SETS, VIRTUAL_REGISTER_BASE, sensor_sets_from_config
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -241,14 +243,23 @@ def get_poll_profile(config_entry: ConfigEntry) -> str:
     return POLL_PROFILE_ESSENTIAL if config.get("essential_only", False) else POLL_PROFILE_FULL
 
 
-def is_essential_only(config_entry: ConfigEntry) -> bool:
-    """True when the entry polls a reduced set, i.e. any profile but full.
+def get_sensor_sets(config_entry: ConfigEntry) -> frozenset[str]:
+    """The sensor sets selected for the Custom poll profile (options over data)."""
+    return sensor_sets_from_config({**config_entry.data, **config_entry.options})
 
-    Neither reduced profile polls the 43xxx holding groups, so writable entities
-    would sit permanently unknown — the write platforms skip creating them
+
+def is_essential_only(config_entry: ConfigEntry) -> bool:
+    """True when the entry polls no settings, i.e. writable entities would sit permanently unknown.
+
+    Neither reduced profile polls the 43xxx holding groups, and the Custom
+    profile does so only when a settings set is selected, so writable entities
+    would never receive a value — the write platforms skip creating them
     (issue #149: a switch to expose only read-only entities).
     """
-    return get_poll_profile(config_entry) != POLL_PROFILE_FULL
+    profile = get_poll_profile(config_entry)
+    if profile == POLL_PROFILE_CUSTOM:
+        return not (get_sensor_sets(config_entry) & SETTINGS_SETS)
+    return profile != POLL_PROFILE_FULL
 
 
 def extreme_includes_battery(config_entry: ConfigEntry) -> bool:
@@ -293,7 +304,33 @@ def group_in_poll_profile(group: dict, profile: str, include_battery: bool = Fal
         if include_battery and group.get("extreme_battery", False):
             return True
         return include_smart_port and bool(group.get("extreme_smart_port", False))
+    # Full polls everything; for Custom the read planner has already dropped what
+    # the selected sensor sets leave out.
     return True
+
+
+def writable_definition_registers(definition: dict, *extra_registers) -> set[int]:
+    """The real registers a switch/select/time definition reads from the cache.
+
+    Switches read ``register`` (or ``read_register``: a write_register can be
+    write-only), selects also re-write ``companion_writes`` from the cache, and a
+    time entity reads its register and the next one (pass that in
+    ``extra_registers``). Virtual ids such as the 90005 enable switch are dropped.
+    """
+    register = definition.get("register", definition.get("read_register"))
+    candidates = [register, *definition.get("companion_writes", []), *extra_registers]
+    return {int(r) for r in candidates if str(r).isdigit() and int(r) < VIRTUAL_REGISTER_BASE}
+
+
+def writable_definition_is_polled(definition: dict, controller, *extra_registers) -> bool:
+    """Custom profile: keep a control only when every register it reads is polled.
+
+    Switches, selects and times read the cache, which the 43xxx blocks fill; a
+    control whose block the chosen sets leave out would sit at unknown. The
+    virtual enable switch (90005) reads no register and is always kept.
+    """
+    registers = writable_definition_registers(definition, *extra_registers)
+    return not registers or registers <= controller.polled_registers
 
 
 def _above_mppt_count(entity: dict, mppt_count: int, string_count: int) -> bool:
