@@ -15,8 +15,8 @@ they may need to be asked for a version that supports Modbus alongside the cloud
 Alternatively, use a Waveshare (or similar RS485) device. You will still have the option to disable the modbus when
 updates are required. See https://github.com/Pho3niX90/solis_modbus/discussions/154 for user reports.
 
-## Installation
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Pho3niX90&repository=solis_modbus&category=integration)
+## Installation (This FORK)
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=maxzerker&repository=solis_modbus&category=integration)
 
 To install the Solis Modbus Integration, follow these steps:
 
