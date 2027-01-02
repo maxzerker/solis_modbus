@@ -245,12 +245,20 @@ async def test_setup_entry_logs_skipped_feature_groups_at_debug(hass: HomeAssist
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("sets", "expect_controls"),
-    [(["pv", "grid"], False), (["pv", "grid", "settings_battery"], True)],
-    ids=["readings-only", "with-battery-settings"],
+    ("sets", "expect_limits", "expect_storage_mode"),
+    [
+        (["pv", "grid"], False, False),
+        (["pv", "grid", "settings_battery"], True, False),
+        (["pv", "grid", "settings_battery", "settings_storage_mode"], True, True),
+    ],
+    ids=["readings-only", "with-battery-limits", "with-limits-and-storage-mode"],
 )
-async def test_setup_entry_custom_profile_plans_reads_and_gates_controls(hass: HomeAssistant, sets, expect_controls):
-    """Custom profile: the read planner trims blocks to the selected sets, and a control appears only with its settings set."""
+async def test_setup_entry_custom_profile_plans_reads_and_gates_controls(hass: HomeAssistant, sets, expect_limits, expect_storage_mode):
+    """Custom profile: the read planner trims blocks to the selected sets, and a control appears only with its settings set.
+
+    The battery limits (43007...) and the storage-mode word (43110) are separate sets, so the
+    limit numbers can be had without the mode switches.
+    """
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="SN123456",
@@ -291,8 +299,9 @@ async def test_setup_entry_custom_profile_plans_reads_and_gates_controls(hass: H
         assert 33022 in requests
         assert requests[33151] == 2  # the 26-register battery block, trimmed to its grid entity
         assert 33132 not in requests
-        assert (43007 in requests) is expect_controls
-        assert (33289 in requests) is expect_controls  # TOU version, only with a settings set
+        assert (43007 in requests) is expect_limits
+        assert (43110 in requests) is expect_storage_mode
+        assert (33289 in requests) is (expect_limits or expect_storage_mode)  # TOU version, only with a settings set
 
         sensor_names = {entity.base_sensor.name for entity in runtime.entities["sensor"]}
         assert {"Total PV Power", "Meter Total Active Power", "Total Energy Imported From Grid"} <= sensor_names
@@ -310,14 +319,14 @@ async def test_setup_entry_custom_profile_plans_reads_and_gates_controls(hass: H
         switches = {entity._register for entity in runtime.entities["switch"]}
         times = {entity._register for entity in runtime.entities.get("time", [])}
         assert 90005 in switches  # the virtual enable switch always exists
-        if expect_controls:
-            assert "Max Charge SOC" in numbers
-            assert "Storage Mode" in selects
-            assert 43110 in switches
-            assert times == set()  # the time-of-use set was not selected
-        else:
-            assert not numbers and not selects and not times
-            assert 43110 not in switches
+        assert ("Max Charge SOC" in numbers) is expect_limits
+        assert ("Battery Model" in selects) is expect_limits  # lives in the limits block
+        assert (43007 in switches) is expect_limits  # Inverter Power (On/Off) lives in the limits block
+        assert ("Storage Mode" in selects) is expect_storage_mode
+        assert (43110 in switches) is expect_storage_mode
+        if not expect_limits:
+            assert not numbers and not selects
+        assert times == set()  # the time-of-use set was not selected
 
         assert await hass.config_entries.async_unload(config_entry.entry_id)
         await hass.async_block_till_done()

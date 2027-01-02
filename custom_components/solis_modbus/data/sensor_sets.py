@@ -42,7 +42,8 @@ _READING_SETS = {
 # The 43xxx/44xxx blocks: writable entities, and the hidden registers that feed
 # the switch/select/time controls. Each control appears when its set is selected.
 _SETTINGS_SETS = {
-    "settings_battery": "Settings: battery & storage mode",
+    "settings_battery": "Settings: battery limits (SOC, current, voltage)",
+    "settings_storage_mode": "Settings: storage mode switches",
     "settings_tou": "Settings: time-of-use & charge slots",
     "settings_grid": "Settings: grid, export limit & output power",
     "settings_control": "Settings: remote control, dispatch & functions",
@@ -96,9 +97,13 @@ BLOCK_SET_OVERRIDES: dict[int, str] = {
     33000: IDENTITY_SET,
     35000: IDENTITY_SET,
     33022: IDENTITY_SET,
-    # Battery settings block whose first entity, "Power State" (43007), is filed
-    # under power control.
+    # Battery limits block (43007-43028): the SOC, current and voltage numbers,
+    # plus its first entity "Power State" (43007, the inverter on/off switch),
+    # which is filed under power control.
     43007: "settings_battery",
+    # The storage-mode word (43110/43111): the bit switches and the Storage Mode
+    # select live here, apart from the limits so either can be taken alone.
+    43110: "settings_storage_mode",
     # Peak shaving is filed under hybrid mode but is a grid-power setting.
     43487: "settings_grid",
     # String inverters carry no Category at all: a default per block, refined

@@ -213,6 +213,20 @@ def test_a_settings_set_polls_the_tou_version_register():
     assert TOU_VERSION_REGISTER not in declared_registers(_plan(hybrid_sensors, hybrid_sensors_derived, ("battery",)))
 
 
+def test_battery_limits_and_storage_mode_are_separate_sets():
+    """The SOC/current/voltage numbers and the storage-mode switches can be taken alone."""
+    limits = declared_registers(_plan(hybrid_sensors, hybrid_sensors_derived, ("settings_battery",)))
+    assert {43010, 43011, 43017, 43018, 43024, 43117, 43118, 43137, 43481} <= limits  # the limit numbers
+    assert not limits & {43110, 43111}  # ...without the storage-mode word
+
+    mode = declared_registers(_plan(hybrid_sensors, hybrid_sensors_derived, ("settings_storage_mode",)))
+    assert mode >= {43110, 43111}
+    assert not mode & {43010, 43011, 43017, 43018, 43117, 43118, 43481}
+
+    block = next(b for b in hybrid_sensors if b["register_start"] == 43110)
+    assert {entity_set(entity, block) for _, entity in _real([block])} == {"settings_storage_mode"}
+
+
 def test_registers_inside_a_polled_range_that_nobody_picked_are_reserves():
     planned = _plan(hybrid_sensors, hybrid_sensors_derived, ("grid",))
     energy = next(group for group in planned if 33171 in declared_registers([group]))
